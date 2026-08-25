@@ -2,7 +2,7 @@
 
 A single, self-contained HTML page that decodes a [Compact SeedQR](https://github.com/SeedSigner/seedsigner/blob/dev/docs/seed_qr/README.md) — the binary QR format some hardware wallets (e.g. SeedSigner, Jade) use to represent a BIP39 seed — back into its 12 or 24 words. Entirely offline, entirely in your browser, with no camera and no QR-decoding library.
 
-Open [`index.html`](index.html) directly in any browser to use it.
+A hosted copy is at [benvhodl.github.io/seedqr-decoder](https://benvhodl.github.io/seedqr-decoder/). You can also open [`index.html`](index.html) directly in any browser.
 
 ## What it does
 
@@ -27,7 +27,7 @@ Manual entry sidesteps both: you read the real QR with your own eyes, and everyt
 
 ## Usage
 
-`index.html` is a single, self-contained file — no build step, no dependencies, no server, no network requests once loaded.
+`index.html` is a single, self-contained file — no build step, no dependencies, no server, no network requests once loaded. The GitHub Pages copy at [benvhodl.github.io/seedqr-decoder](https://benvhodl.github.io/seedqr-decoder/) is the same file, served from this repo.
 
 **For anything beyond casual testing, run it on an offline computer.** Download `index.html`, move it to a machine that's disconnected from the internet — or better, one that's never been connected — and open it there:
 
