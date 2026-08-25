@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Compact SeedQR Decoder</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #0f1115;
+    --panel: #1a1d24;
+    --text: #eef0f3;
+    --muted: #8b93a1;
+    --accent: #4f8cff;
+    --accent2: #2fbf71;
+    --danger: #e05c5c;
+    --warn: #d9a441;
+    --cell-fixed-dark: #3a3f4b;
+    --cell-fixed-light: #23262e;
+    --cell-dark: #4f8cff;
+    --cell-light: #12141a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    display: flex;
+    justify-content: center;
+    padding: 24px 16px 60px;
+  }
+  .wrap { width: 100%; max-width: 640px; }
+  h1 { font-size: 1.3rem; margin: 0 0 4px; text-align: center; }
+  .subtitle { text-align: center; color: var(--muted); font-size: 0.9rem; margin-bottom: 24px; }
+  .panel { background: var(--panel); border-radius: 16px; padding: 20px; margin-bottom: 16px; }
+  .panel h2 { font-size: 0.95rem; margin: 0 0 10px; }
+  .panel p { font-size: 0.85rem; color: var(--muted); line-height: 1.5; margin: 0 0 10px; }
+  .panel p:last-child { margin-bottom: 0; }
+  .version-toggle { display: flex; gap: 10px; margin-bottom: 4px; }
+  .version-toggle button {
+    flex: 1; padding: 12px; border-radius: 10px; border: 2px solid #2a2e38;
+    background: #12141a; color: var(--text); font-size: 0.95rem; font-weight: 600;
+    cursor: pointer;
+  }
+  .version-toggle button.active { border-color: var(--accent); background: #182238; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 12px 0; font-size: 0.78rem; color: var(--muted); }
+  .legend-item { display: flex; align-items: center; gap: 6px; }
+  .legend-swatch { width: 16px; height: 16px; border-radius: 3px; flex-shrink: 0; }
+  .grid-scroll { overflow-x: auto; padding-bottom: 6px; }
+  .qr-grid {
+    display: inline-grid;
+    gap: 1px;
+    background: #05060a;
+    padding: 8px;
+    border-radius: 8px;
+  }
+  .qr-cell {
+    width: var(--cell); height: var(--cell);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 0.55rem; color: var(--muted);
+  }
+  .qr-cell.label { color: var(--muted); }
+  .qr-cell.fixed.dark { background: var(--cell-fixed-dark); }
+  .qr-cell.fixed.light { background: var(--cell-fixed-light); }
+  .qr-cell.interactive { cursor: pointer; border-radius: 2px; }
+  .qr-cell.interactive.dark { background: var(--cell-dark); }
+  .qr-cell.interactive.light { background: var(--cell-light); border: 1px solid #2a2e38; }
+  .actions { display: flex; gap: 10px; margin-top: 16px; }
+  .actions button {
+    flex: 1; padding: 13px; border-radius: 10px; border: none;
+    font-size: 0.95rem; font-weight: 700; cursor: pointer;
+  }
+  .btn-decode { background: var(--accent); color: #fff; }
+  .btn-clear { background: #2a2e38; color: var(--text); }
+  .result-box { display: none; }
+  .result-box.show { display: block; }
+  .result-error {
+    background: #2a1518; border: 1px solid var(--danger); color: #ffb4b4;
+    border-radius: 10px; padding: 12px 14px; font-size: 0.85rem; line-height: 1.5;
+  }
+  .result-notice {
+    background: #2a2312; border: 1px solid var(--warn); color: #f0cc8a;
+    border-radius: 10px; padding: 10px 14px; font-size: 0.8rem; margin-bottom: 12px; line-height: 1.5;
+  }
+  .result-meta { font-size: 0.78rem; color: var(--muted); margin-bottom: 12px; }
+  .result-meta code { color: var(--text); }
+  .words-grid {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 16px;
+  }
+  .word-item {
+    display: flex; align-items: baseline; gap: 8px;
+    background: #12141a; border-radius: 8px; padding: 8px 12px;
+  }
+  .word-index { color: var(--muted); font-size: 0.75rem; width: 1.6em; text-align: right; flex-shrink: 0; }
+  .word-text { font-weight: 700; font-size: 0.95rem; }
+  .footer-note { text-align: center; color: var(--muted); font-size: 0.78rem; margin-top: 8px; line-height: 1.6; }
+  .subtle-warn { color: var(--warn); }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Compact SeedQR Decoder</h1>
+  <div class="subtitle">Read a Compact SeedQR by hand, entirely offline — no camera, no image library</div>
+
+  <div class="panel">
+    <h2>1. Choose mnemonic length</h2>
+    <div class="version-toggle">
+      <button id="btn-v1" class="active">12 words (21&times;21)</button>
+      <button id="btn-v2">24 words (25&times;25)</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>2. Reproduce the QR by clicking</h2>
+    <p>Look at the real Compact SeedQR (printed or on a hardware wallet's screen) and click every square below that's <strong>dark</strong> in the real code. Leave light squares alone. Row/column 0 is the QR's own top-left corner — don't count the blank white quiet-zone border around it.</p>
+    <p>Grey squares are fixed for every QR of this size and are already filled in for you — you only need to click within the lighter interactive area.</p>
+    <div class="legend">
+      <div class="legend-item"><span class="legend-swatch" style="background:var(--cell-fixed-dark)"></span>fixed, dark</div>
+      <div class="legend-item"><span class="legend-swatch" style="background:var(--cell-fixed-light)"></span>fixed, light</div>
+      <div class="legend-item"><span class="legend-swatch" style="background:var(--cell-dark)"></span>clicked dark</div>
+      <div class="legend-item"><span class="legend-swatch" style="background:var(--cell-light);border:1px solid #444"></span>not yet clicked</div>
+    </div>
+    <div class="grid-scroll">
+      <div class="qr-grid" id="qr-grid"></div>
+    </div>
+    <div class="actions">
+      <button class="btn-decode" id="btn-decode">Decode</button>
+      <button class="btn-clear" id="btn-clear">Clear</button>
+    </div>
+  </div>
+
+  <div class="panel result-box" id="result-box">
+    <h2>Result</h2>
+    <div id="result-content"></div>
+  </div>
+
+  <div class="footer-note">
+    Runs entirely in your browser. No network requests, no localStorage, no cookies — reload or hit Clear and nothing about this seed remains on the page.<br>
+    For anything beyond casual testing, run this from a downloaded copy on an offline machine, the same as you would <a href="https://github.com/benvhodl/bip39-coinflip" target="_blank" rel="noopener">the coin-flip word picker</a>.
+  </div>
+</div>
+
+<script>
+/* Compact SeedQR decode core: pure functions operating on a module matrix
+   (2D array of 0/1, 1 = dark) that the user has transcribed by hand from a
+   real QR code. No image processing, no camera, no third-party QR library —
+   everything here is a direct implementation of the relevant slice of
+   ISO/IEC 18004 (versions 1-2, byte mode, error-correction level L only,
+   since that's all Compact SeedQR ever produces). */
+
+const QrDecode = (() => {
+
+  // ---- GF(256) arithmetic (QR's field: primitive poly x^8+x^4+x^3+x^2+1) ----
+  const GF_EXP = new Uint8Array(512);
+  const GF_LOG = new Uint8Array(256);
+  (function initGF() {
+    let x = 1;
+    for (let i = 0; i < 255; i++) {
+      GF_EXP[i] = x;
+      GF_LOG[x] = i;
+      x <<= 1;
+      if (x & 0x100) x ^= 0x11d;
+    }
+    for (let i = 255; i < 512; i++) GF_EXP[i] = GF_EXP[i - 255];
+  })();
+  const gfMul = (a, b) => (a === 0 || b === 0) ? 0 : GF_EXP[GF_LOG[a] + GF_LOG[b]];
+  const gfDiv = (a, b) => { if (b === 0) throw new Error('gf div by zero'); if (a === 0) return 0; return GF_EXP[(GF_LOG[a] - GF_LOG[b] + 255) % 255]; };
+
+  function gfPolyMul(p, q) {
+    const r = new Array(p.length + q.length - 1).fill(0);
+    for (let i = 0; i < p.length; i++)
+      for (let j = 0; j < q.length; j++)
+        r[i + j] ^= gfMul(p[i], q[j]);
+    return r;
+  }
+
+  // Evaluate a GF(256) polynomial (MSB-first coeffs) at x.
+  function gfPolyEval(p, x) {
+    let y = p[0];
+    for (let i = 1; i < p.length; i++) y = gfMul(y, x) ^ p[i];
+    return y;
+  }
+
+  function rsCalcSyndromes(msg, nsym) {
+    const synd = new Array(nsym).fill(0);
+    for (let i = 0; i < nsym; i++) synd[i] = gfPolyEval(msg, GF_EXP[i]);
+    return synd;
+  }
+
+  // Add two MSB-first GF(256) polynomials, right-aligning (pad the shorter
+  // one with leading zeros) since index 0 means different degrees otherwise.
+  function gfPolyAdd(p, q) {
+    const len = Math.max(p.length, q.length);
+    const r = new Array(len).fill(0);
+    for (let i = 0; i < p.length; i++) r[i + len - p.length] ^= p[i];
+    for (let i = 0; i < q.length; i++) r[i + len - q.length] ^= q[i];
+    return r;
+  }
+  const gfPolyScale = (p, k) => p.map(c => gfMul(c, k));
+
+  function rsFindErrorLocator(synd) {
+    let errLoc = [1];
+    let oldLoc = [1];
+    for (let i = 0; i < synd.length; i++) {
+      oldLoc.push(0);
+      let delta = synd[i];
+      for (let j = 1; j < errLoc.length; j++)
+        delta ^= gfMul(errLoc[errLoc.length - 1 - j], synd[i - j]);
+      if (delta !== 0) {
+        if (oldLoc.length > errLoc.length) {
+          const newLoc = gfPolyScale(oldLoc, delta);
+          oldLoc = gfPolyScale(errLoc, gfDiv(1, delta));
+          errLoc = newLoc;
+        }
+        errLoc = gfPolyAdd(errLoc, gfPolyScale(oldLoc, delta));
+      }
+    }
+    while (errLoc.length > 1 && errLoc[0] === 0) errLoc.shift();
+    const errs = errLoc.length - 1;
+    if (errs * 2 > synd.length) return null; // too many errors to correct
+    return errLoc;
+  }
+
+  // Chien search: QR's codewords occupy a short window of the full 255-symbol
+  // field (it's a shortened code), and that window sits near the *high* end
+  // of the exponent range, not 0..msgLen-1 — so the search has to cover all
+  // 255 exponents and map each root back to a real array index (msg[k] is
+  // the coefficient of x^(msgLen-1-k), so a root at alpha^i corresponds to
+  // k = (i + msgLen - 1) mod 255, kept only when that falls inside the array).
+  function rsFindErrors(errLoc, msgLen) {
+    const errs = errLoc.length - 1;
+    const pos = [];
+    for (let i = 0; i < 255; i++) {
+      if (gfPolyEval(errLoc, GF_EXP[i]) === 0) {
+        const k = (i + msgLen - 1) % 255;
+        if (k < msgLen) pos.push(k);
+      }
+    }
+    if (pos.length !== errs) return null;
+    return pos;
+  }
+
+  // Forney algorithm: given error positions, compute magnitudes and correct.
+  function rsCorrectErrata(msg, synd, errPos) {
+    const coefPos = errPos.map(p => msg.length - 1 - p);
+    let errLoc = [1];
+    for (const p of coefPos) errLoc = gfPolyMul(errLoc, [GF_EXP[p], 1]);
+
+    // Error evaluator: Omega(x) = [Syndrome(x) * errLoc(x)] mod x^(#synd),
+    // with the syndrome polynomial reversed to this module's MSB-first form.
+    const sReversed = synd.slice().reverse();
+    let errEval = gfPolyMul(sReversed, errLoc);
+    errEval = errEval.slice(errEval.length - synd.length);
+
+    const corrected = msg.slice();
+    for (let i = 0; i < coefPos.length; i++) {
+      const p = coefPos[i];
+      const xi = GF_EXP[p];
+      const xiInv = gfDiv(1, xi);
+      let denom = 1;
+      for (let j = 0; j < coefPos.length; j++) {
+        if (j === i) continue;
+        denom = gfMul(denom, 1 ^ gfMul(GF_EXP[coefPos[j]], xiInv));
+      }
+      // magnitude = Xi*Omega(Xi^-1) / Lambda'(Xi^-1); Lambda'(Xi^-1) == Xi*denom,
+      // and the two Xi factors cancel, leaving Omega(Xi^-1) / denom.
+      const magnitude = gfDiv(gfPolyEval(errEval, xiInv), denom);
+      corrected[errPos[i]] ^= magnitude;
+    }
+    return corrected;
+  }
+
+  // Reed-Solomon decode a codeword array (MSB-first). Returns { data, errorsCorrected }
+  // or throws if uncorrectable.
+  function rsDecode(codewords, nsym) {
+    const msg = codewords.slice();
+    const synd = rsCalcSyndromes(msg, nsym);
+    if (synd.every(s => s === 0)) {
+      return { data: msg.slice(0, msg.length - nsym), errorsCorrected: 0 };
+    }
+    const errLoc = rsFindErrorLocator(synd);
+    if (!errLoc) throw new Error('Too many errors to correct (locator degree exceeds capacity)');
+    const errPos = rsFindErrors(errLoc, msg.length);
+    if (!errPos) throw new Error('Too many errors to correct (could not locate all errors)');
+    const corrected = rsCorrectErrata(msg, synd, errPos);
+    const verifySynd = rsCalcSyndromes(corrected, nsym);
+    if (!verifySynd.every(s => s === 0)) throw new Error('Error correction failed verification');
+    return { data: corrected.slice(0, corrected.length - nsym), errorsCorrected: errPos.length };
+  }
+
+  // ---- QR structural layout (versions 1 and 2 only) ----
+
+  const SPECS = {
+    1: { size: 21, totalCodewords: 26, ecCodewords: 7, dataCodewords: 19, alignment: [] },
+    2: { size: 25, totalCodewords: 44, ecCodewords: 10, dataCodewords: 34, alignment: [[18, 18]] },
+  };
+
+  function isFinderOrSeparator(size, r, c) {
+    const inTL = r < 8 && c < 8;
+    const inTR = r < 8 && c >= size - 8;
+    const inBL = r >= size - 8 && c < 8;
+    return inTL || inTR || inBL;
+  }
+  function isTiming(size, r, c) {
+    return (r === 6 && c >= 8 && c < size - 8) || (c === 6 && r >= 8 && r < size - 8);
+  }
+  function isAlignment(version, r, c) {
+    for (const [cr, cc] of SPECS[version].alignment)
+      if (Math.abs(r - cr) <= 2 && Math.abs(c - cc) <= 2) return true;
+    return false;
+  }
+  function isDarkModule(size, r, c) {
+    return r === size - 8 && c === 8;
+  }
+
+  function formatBitPositions(size) {
+    const copy1 = [];
+    for (let i = 0; i <= 5; i++) copy1.push([i, 8]);
+    copy1.push([7, 8]);
+    copy1.push([8, 8]);
+    copy1.push([8, 7]);
+    for (let i = 5; i >= 0; i--) copy1.push([8, i]);
+
+    const copy2 = [];
+    for (let i = 0; i < 8; i++) copy2.push([8, size - 1 - i]);
+    for (let i = 0; i < 7; i++) copy2.push([size - 7 + i, 8]);
+
+    return { copy1, copy2 };
+  }
+
+  function isFormatBit(size, r, c) {
+    const { copy1, copy2 } = formatBitPositions(size);
+    return copy1.concat(copy2).some(([pr, pc]) => pr === r && pc === c);
+  }
+
+  function isReserved(version, size, r, c) {
+    return isFinderOrSeparator(size, r, c) || isTiming(size, r, c) ||
+      isAlignment(version, r, c) || isDarkModule(size, r, c) || isFormatBit(size, r, c);
+  }
+
+  // Standard QR zigzag traversal order for the data/EC region.
+  function zigzagPositions(version) {
+    const size = SPECS[version].size;
+    const positions = [];
+    let col = size - 1;
+    let upward = true;
+    while (col > 0) {
+      if (col === 6) col--;
+      for (let n = 0; n < size; n++) {
+        const row = upward ? size - 1 - n : n;
+        for (const c of [col, col - 1]) {
+          if (!isReserved(version, size, row, c)) positions.push([row, c]);
+        }
+      }
+      col -= 2;
+      upward = !upward;
+    }
+    return positions;
+  }
+
+  // ---- Format info (error-correction level + mask) ----
+
+  function formatBCH(data5) {
+    let rem = data5;
+    for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+    return ((data5 << 10) | (rem & 0x3ff)) ^ 0x5412;
+  }
+
+  const EC_BITS = { L: 0b01, M: 0b00, Q: 0b11, H: 0b10 };
+  const EC_NAMES = Object.fromEntries(Object.entries(EC_BITS).map(([k, v]) => [v, k]));
+
+  const ALL_FORMAT_STRINGS = (() => {
+    const table = [];
+    for (const ecBits of [0, 1, 2, 3]) {
+      for (let mask = 0; mask < 8; mask++) {
+        const data5 = (ecBits << 3) | mask;
+        table.push({ value: formatBCH(data5), ecBits, mask });
+      }
+    }
+    return table;
+  })();
+
+  function hammingDistance(a, b) {
+    let x = a ^ b, d = 0;
+    while (x) { d += x & 1; x >>>= 1; }
+    return d;
+  }
+
+  function decodeFormatBits(bits15) {
+    let best = null, bestDist = 16;
+    for (const cand of ALL_FORMAT_STRINGS) {
+      const d = hammingDistance(bits15, cand.value);
+      if (d < bestDist) { bestDist = d; best = cand; }
+    }
+    if (bestDist > 3) throw new Error('Format info unreadable (too many errors)');
+    return { ecLevel: EC_NAMES[best.ecBits], mask: best.mask, bitErrors: bestDist };
+  }
+
+  // Position index i carries bit weight 2^i (LSB-first), matching the order
+  // QR encoders write format-info bits into these fixed module positions.
+  function readBitsAt(matrix, positions) {
+    let val = 0;
+    for (let i = 0; i < positions.length; i++) {
+      const [r, c] = positions[i];
+      if (matrix[r][c]) val |= (1 << i);
+    }
+    return val >>> 0;
+  }
+
+  // ---- Mask patterns ----
+  const MASK_FNS = [
+    (r, c) => (r + c) % 2 === 0,
+    (r, c) => r % 2 === 0,
+    (r, c) => c % 3 === 0,
+    (r, c) => (r + c) % 3 === 0,
+    (r, c) => (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0,
+    (r, c) => ((r * c) % 2) + ((r * c) % 3) === 0,
+    (r, c) => (((r * c) % 2) + ((r * c) % 3)) % 2 === 0,
+    (r, c) => (((r + c) % 2) + ((r * c) % 3)) % 2 === 0,
+  ];
+
+  // ---- Top-level decode ----
+
+  // matrix: 2D array (size x size) of 0/1. version: 1 or 2.
+  function decodeMatrix(matrix, version) {
+    const spec = SPECS[version];
+    const size = spec.size;
+    if (matrix.length !== size || matrix.some(row => row.length !== size)) {
+      throw new Error(`Expected a ${size}x${size} grid for version ${version}, got ${matrix.length}`);
+    }
+
+    const { copy1, copy2 } = formatBitPositions(size);
+    const f1 = decodeFormatBits(readBitsAt(matrix, copy1));
+    let format = f1;
+    try {
+      const f2 = decodeFormatBits(readBitsAt(matrix, copy2));
+      if (f2.bitErrors < f1.bitErrors) format = f2;
+    } catch (e) { /* fall back to copy1 alone */ }
+
+    if (format.ecLevel !== 'L') {
+      throw new Error(`Expected error-correction level L, read "${format.ecLevel}" — check your grid entry`);
+    }
+
+    const maskFn = MASK_FNS[format.mask];
+    // Versions 2-6 have 7 unused "remainder bits" trailing the last codeword
+    // (padding to fill the module grid); version 1 has none. Drop them.
+    const needed = spec.totalCodewords * 8;
+    const order = zigzagPositions(version).slice(0, needed);
+    if (order.length !== needed) {
+      throw new Error(`Internal error: zigzag produced ${order.length} bits, expected at least ${needed}`);
+    }
+
+    const bits = order.map(([r, c]) => {
+      const raw = matrix[r][c] ? 1 : 0;
+      return raw ^ (maskFn(r, c) ? 1 : 0);
+    });
+
+    const codewords = [];
+    for (let i = 0; i < bits.length; i += 8) {
+      let byte = 0;
+      for (let j = 0; j < 8; j++) byte = (byte << 1) | bits[i + j];
+      codewords.push(byte);
+    }
+
+    const { data, errorsCorrected } = rsDecode(codewords, spec.ecCodewords);
+
+    // Parse byte-mode payload: 4-bit mode indicator, 8-bit char count, then N bytes.
+    let bitPos = 0;
+    const dataBits = data.map(b => b.toString(2).padStart(8, '0')).join('');
+    const readBits = n => { const s = dataBits.slice(bitPos, bitPos + n); bitPos += n; return parseInt(s, 2); };
+    const mode = readBits(4);
+    if (mode !== 0b0100) throw new Error(`Expected byte-mode indicator (0100), read ${mode.toString(2).padStart(4, '0')} — grid likely mis-entered`);
+    const count = readBits(8);
+    const expected = version === 1 ? 16 : 32;
+    if (count !== expected) throw new Error(`Expected ${expected}-byte payload, header says ${count} bytes — grid likely mis-entered`);
+    const entropy = new Uint8Array(count);
+    for (let i = 0; i < count; i++) entropy[i] = readBits(8);
+
+    return { entropy, mask: format.mask, ecLevel: format.ecLevel, errorsCorrected };
+  }
+
+  return { decodeMatrix, SPECS };
+})();
+
+</script>
+<script>
+const WORDS = ["abandon", "ability", "able", "about", "above", "absent", "absorb", "abstract", "absurd", "abuse", "access", "accident", "account", "accuse", "achieve", "acid", "acoustic", "acquire", "across", "act", "action", "actor", "actress", "actual", "adapt", "add", "addict", "address", "adjust", "admit", "adult", "advance", "advice", "aerobic", "affair", "afford", "afraid", "again", "age", "agent", "agree", "ahead", "aim", "air", "airport", "aisle", "alarm", "album", "alcohol", "alert", "alien", "all", "alley", "allow", "almost", "alone", "alpha", "already", "also", "alter", "always", "amateur", "amazing", "among", "amount", "amused", "analyst", "anchor", "ancient", "anger", "angle", "angry", "animal", "ankle", "announce", "annual", "another", "answer", "antenna", "antique", "anxiety", "any", "apart", "apology", "appear", "apple", "approve", "april", "arch", "arctic", "area", "arena", "argue", "arm", "armed", "armor", "army", "around", "arrange", "arrest", "arrive", "arrow", "art", "artefact", "artist", "artwork", "ask", "aspect", "assault", "asset", "assist", "assume", "asthma", "athlete", "atom", "attack", "attend", "attitude", "attract", "auction", "audit", "august", "aunt", "author", "auto", "autumn", "average", "avocado", "avoid", "awake", "aware", "away", "awesome", "awful", "awkward", "axis", "baby", "bachelor", "bacon", "badge", "bag", "balance", "balcony", "ball", "bamboo", "banana", "banner", "bar", "barely", "bargain", "barrel", "base", "basic", "basket", "battle", "beach", "bean", "beauty", "because", "become", "beef", "before", "begin", "behave", "behind", "believe", "below", "belt", "bench", "benefit", "best", "betray", "better", "between", "beyond", "bicycle", "bid", "bike", "bind", "biology", "bird", "birth", "bitter", "black", "blade", "blame", "blanket", "blast", "bleak", "bless", "blind", "blood", "blossom", "blouse", "blue", "blur", "blush", "board", "boat", "body", "boil", "bomb", "bone", "bonus", "book", "boost", "border", "boring", "borrow", "boss", "bottom", "bounce", "box", "boy", "bracket", "brain", "brand", "brass", "brave", "bread", "breeze", "brick", "bridge", "brief", "bright", "bring", "brisk", "broccoli", "broken", "bronze", "broom", "brother", "brown", "brush", "bubble", "buddy", "budget", "buffalo", "build", "bulb", "bulk", "bullet", "bundle", "bunker", "burden", "burger", "burst", "bus", "business", "busy", "butter", "buyer", "buzz", "cabbage", "cabin", "cable", "cactus", "cage", "cake", "call", "calm", "camera", "camp", "can", "canal", "cancel", "candy", "cannon", "canoe", "canvas", "canyon", "capable", "capital", "captain", "car", "carbon", "card", "cargo", "carpet", "carry", "cart", "case", "cash", "casino", "castle", "casual", "cat", "catalog", "catch", "category", "cattle", "caught", "cause", "caution", "cave", "ceiling", "celery", "cement", "census", "century", "cereal", "certain", "chair", "chalk", "champion", "change", "chaos", "chapter", "charge", "chase", "chat", "cheap", "check", "cheese", "chef", "cherry", "chest", "chicken", "chief", "child", "chimney", "choice", "choose", "chronic", "chuckle", "chunk", "churn", "cigar", "cinnamon", "circle", "citizen", "city", "civil", "claim", "clap", "clarify", "claw", "clay", "clean", "clerk", "clever", "click", "client", "cliff", "climb", "clinic", "clip", "clock", "clog", "close", "cloth", "cloud", "clown", "club", "clump", "cluster", "clutch", "coach", "coast", "coconut", "code", "coffee", "coil", "coin", "collect", "color", "column", "combine", "come", "comfort", "comic", "common", "company", "concert", "conduct", "confirm", "congress", "connect", "consider", "control", "convince", "cook", "cool", "copper", "copy", "coral", "core", "corn", "correct", "cost", "cotton", "couch", "country", "couple", "course", "cousin", "cover", "coyote", "crack", "cradle", "craft", "cram", "crane", "crash", "crater", "crawl", "crazy", "cream", "credit", "creek", "crew", "cricket", "crime", "crisp", "critic", "crop", "cross", "crouch", "crowd", "crucial", "cruel", "cruise", "crumble", "crunch", "crush", "cry", "crystal", "cube", "culture", "cup", "cupboard", "curious", "current", "curtain", "curve", "cushion", "custom", "cute", "cycle", "dad", "damage", "damp", "dance", "danger", "daring", "dash", "daughter", "dawn", "day", "deal", "debate", "debris", "decade", "december", "decide", "decline", "decorate", "decrease", "deer", "defense", "define", "defy", "degree", "delay", "deliver", "demand", "demise", "denial", "dentist", "deny", "depart", "depend", "deposit", "depth", "deputy", "derive", "describe", "desert", "design", "desk", "despair", "destroy", "detail", "detect", "develop", "device", "devote", "diagram", "dial", "diamond", "diary", "dice", "diesel", "diet", "differ", "digital", "dignity", "dilemma", "dinner", "dinosaur", "direct", "dirt", "disagree", "discover", "disease", "dish", "dismiss", "disorder", "display", "distance", "divert", "divide", "divorce", "dizzy", "doctor", "document", "dog", "doll", "dolphin", "domain", "donate", "donkey", "donor", "door", "dose", "double", "dove", "draft", "dragon", "drama", "drastic", "draw", "dream", "dress", "drift", "drill", "drink", "drip", "drive", "drop", "drum", "dry", "duck", "dumb", "dune", "during", "dust", "dutch", "duty", "dwarf", "dynamic", "eager", "eagle", "early", "earn", "earth", "easily", "east", "easy", "echo", "ecology", "economy", "edge", "edit", "educate", "effort", "egg", "eight", "either", "elbow", "elder", "electric", "elegant", "element", "elephant", "elevator", "elite", "else", "embark", "embody", "embrace", "emerge", "emotion", "employ", "empower", "empty", "enable", "enact", "end", "endless", "endorse", "enemy", "energy", "enforce", "engage", "engine", "enhance", "enjoy", "enlist", "enough", "enrich", "enroll", "ensure", "enter", "entire", "entry", "envelope", "episode", "equal", "equip", "era", "erase", "erode", "erosion", "error", "erupt", "escape", "essay", "essence", "estate", "eternal", "ethics", "evidence", "evil", "evoke", "evolve", "exact", "example", "excess", "exchange", "excite", "exclude", "excuse", "execute", "exercise", "exhaust", "exhibit", "exile", "exist", "exit", "exotic", "expand", "expect", "expire", "explain", "expose", "express", "extend", "extra", "eye", "eyebrow", "fabric", "face", "faculty", "fade", "faint", "faith", "fall", "false", "fame", "family", "famous", "fan", "fancy", "fantasy", "farm", "fashion", "fat", "fatal", "father", "fatigue", "fault", "favorite", "feature", "february", "federal", "fee", "feed", "feel", "female", "fence", "festival", "fetch", "fever", "few", "fiber", "fiction", "field", "figure", "file", "film", "filter", "final", "find", "fine", "finger", "finish", "fire", "firm", "first", "fiscal", "fish", "fit", "fitness", "fix", "flag", "flame", "flash", "flat", "flavor", "flee", "flight", "flip", "float", "flock", "floor", "flower", "fluid", "flush", "fly", "foam", "focus", "fog", "foil", "fold", "follow", "food", "foot", "force", "forest", "forget", "fork", "fortune", "forum", "forward", "fossil", "foster", "found", "fox", "fragile", "frame", "frequent", "fresh", "friend", "fringe", "frog", "front", "frost", "frown", "frozen", "fruit", "fuel", "fun", "funny", "furnace", "fury", "future", "gadget", "gain", "galaxy", "gallery", "game", "gap", "garage", "garbage", "garden", "garlic", "garment", "gas", "gasp", "gate", "gather", "gauge", "gaze", "general", "genius", "genre", "gentle", "genuine", "gesture", "ghost", "giant", "gift", "giggle", "ginger", "giraffe", "girl", "give", "glad", "glance", "glare", "glass", "glide", "glimpse", "globe", "gloom", "glory", "glove", "glow", "glue", "goat", "goddess", "gold", "good", "goose", "gorilla", "gospel", "gossip", "govern", "gown", "grab", "grace", "grain", "grant", "grape", "grass", "gravity", "great", "green", "grid", "grief", "grit", "grocery", "group", "grow", "grunt", "guard", "guess", "guide", "guilt", "guitar", "gun", "gym", "habit", "hair", "half", "hammer", "hamster", "hand", "happy", "harbor", "hard", "harsh", "harvest", "hat", "have", "hawk", "hazard", "head", "health", "heart", "heavy", "hedgehog", "height", "hello", "helmet", "help", "hen", "hero", "hidden", "high", "hill", "hint", "hip", "hire", "history", "hobby", "hockey", "hold", "hole", "holiday", "hollow", "home", "honey", "hood", "hope", "horn", "horror", "horse", "hospital", "host", "hotel", "hour", "hover", "hub", "huge", "human", "humble", "humor", "hundred", "hungry", "hunt", "hurdle", "hurry", "hurt", "husband", "hybrid", "ice", "icon", "idea", "identify", "idle", "ignore", "ill", "illegal", "illness", "image", "imitate", "immense", "immune", "impact", "impose", "improve", "impulse", "inch", "include", "income", "increase", "index", "indicate", "indoor", "industry", "infant", "inflict", "inform", "inhale", "inherit", "initial", "inject", "injury", "inmate", "inner", "innocent", "input", "inquiry", "insane", "insect", "inside", "inspire", "install", "intact", "interest", "into", "invest", "invite", "involve", "iron", "island", "isolate", "issue", "item", "ivory", "jacket", "jaguar", "jar", "jazz", "jealous", "jeans", "jelly", "jewel", "job", "join", "joke", "journey", "joy", "judge", "juice", "jump", "jungle", "junior", "junk", "just", "kangaroo", "keen", "keep", "ketchup", "key", "kick", "kid", "kidney", "kind", "kingdom", "kiss", "kit", "kitchen", "kite", "kitten", "kiwi", "knee", "knife", "knock", "know", "lab", "label", "labor", "ladder", "lady", "lake", "lamp", "language", "laptop", "large", "later", "latin", "laugh", "laundry", "lava", "law", "lawn", "lawsuit", "layer", "lazy", "leader", "leaf", "learn", "leave", "lecture", "left", "leg", "legal", "legend", "leisure", "lemon", "lend", "length", "lens", "leopard", "lesson", "letter", "level", "liar", "liberty", "library", "license", "life", "lift", "light", "like", "limb", "limit", "link", "lion", "liquid", "list", "little", "live", "lizard", "load", "loan", "lobster", "local", "lock", "logic", "lonely", "long", "loop", "lottery", "loud", "lounge", "love", "loyal", "lucky", "luggage", "lumber", "lunar", "lunch", "luxury", "lyrics", "machine", "mad", "magic", "magnet", "maid", "mail", "main", "major", "make", "mammal", "man", "manage", "mandate", "mango", "mansion", "manual", "maple", "marble", "march", "margin", "marine", "market", "marriage", "mask", "mass", "master", "match", "material", "math", "matrix", "matter", "maximum", "maze", "meadow", "mean", "measure", "meat", "mechanic", "medal", "media", "melody", "melt", "member", "memory", "mention", "menu", "mercy", "merge", "merit", "merry", "mesh", "message", "metal", "method", "middle", "midnight", "milk", "million", "mimic", "mind", "minimum", "minor", "minute", "miracle", "mirror", "misery", "miss", "mistake", "mix", "mixed", "mixture", "mobile", "model", "modify", "mom", "moment", "monitor", "monkey", "monster", "month", "moon", "moral", "more", "morning", "mosquito", "mother", "motion", "motor", "mountain", "mouse", "move", "movie", "much", "muffin", "mule", "multiply", "muscle", "museum", "mushroom", "music", "must", "mutual", "myself", "mystery", "myth", "naive", "name", "napkin", "narrow", "nasty", "nation", "nature", "near", "neck", "need", "negative", "neglect", "neither", "nephew", "nerve", "nest", "net", "network", "neutral", "never", "news", "next", "nice", "night", "noble", "noise", "nominee", "noodle", "normal", "north", "nose", "notable", "note", "nothing", "notice", "novel", "now", "nuclear", "number", "nurse", "nut", "oak", "obey", "object", "oblige", "obscure", "observe", "obtain", "obvious", "occur", "ocean", "october", "odor", "off", "offer", "office", "often", "oil", "okay", "old", "olive", "olympic", "omit", "once", "one", "onion", "online", "only", "open", "opera", "opinion", "oppose", "option", "orange", "orbit", "orchard", "order", "ordinary", "organ", "orient", "original", "orphan", "ostrich", "other", "outdoor", "outer", "output", "outside", "oval", "oven", "over", "own", "owner", "oxygen", "oyster", "ozone", "pact", "paddle", "page", "pair", "palace", "palm", "panda", "panel", "panic", "panther", "paper", "parade", "parent", "park", "parrot", "party", "pass", "patch", "path", "patient", "patrol", "pattern", "pause", "pave", "payment", "peace", "peanut", "pear", "peasant", "pelican", "pen", "penalty", "pencil", "people", "pepper", "perfect", "permit", "person", "pet", "phone", "photo", "phrase", "physical", "piano", "picnic", "picture", "piece", "pig", "pigeon", "pill", "pilot", "pink", "pioneer", "pipe", "pistol", "pitch", "pizza", "place", "planet", "plastic", "plate", "play", "please", "pledge", "pluck", "plug", "plunge", "poem", "poet", "point", "polar", "pole", "police", "pond", "pony", "pool", "popular", "portion", "position", "possible", "post", "potato", "pottery", "poverty", "powder", "power", "practice", "praise", "predict", "prefer", "prepare", "present", "pretty", "prevent", "price", "pride", "primary", "print", "priority", "prison", "private", "prize", "problem", "process", "produce", "profit", "program", "project", "promote", "proof", "property", "prosper", "protect", "proud", "provide", "public", "pudding", "pull", "pulp", "pulse", "pumpkin", "punch", "pupil", "puppy", "purchase", "purity", "purpose", "purse", "push", "put", "puzzle", "pyramid", "quality", "quantum", "quarter", "question", "quick", "quit", "quiz", "quote", "rabbit", "raccoon", "race", "rack", "radar", "radio", "rail", "rain", "raise", "rally", "ramp", "ranch", "random", "range", "rapid", "rare", "rate", "rather", "raven", "raw", "razor", "ready", "real", "reason", "rebel", "rebuild", "recall", "receive", "recipe", "record", "recycle", "reduce", "reflect", "reform", "refuse", "region", "regret", "regular", "reject", "relax", "release", "relief", "rely", "remain", "remember", "remind", "remove", "render", "renew", "rent", "reopen", "repair", "repeat", "replace", "report", "require", "rescue", "resemble", "resist", "resource", "response", "result", "retire", "retreat", "return", "reunion", "reveal", "review", "reward", "rhythm", "rib", "ribbon", "rice", "rich", "ride", "ridge", "rifle", "right", "rigid", "ring", "riot", "ripple", "risk", "ritual", "rival", "river", "road", "roast", "robot", "robust", "rocket", "romance", "roof", "rookie", "room", "rose", "rotate", "rough", "round", "route", "royal", "rubber", "rude", "rug", "rule", "run", "runway", "rural", "sad", "saddle", "sadness", "safe", "sail", "salad", "salmon", "salon", "salt", "salute", "same", "sample", "sand", "satisfy", "satoshi", "sauce", "sausage", "save", "say", "scale", "scan", "scare", "scatter", "scene", "scheme", "school", "science", "scissors", "scorpion", "scout", "scrap", "screen", "script", "scrub", "sea", "search", "season", "seat", "second", "secret", "section", "security", "seed", "seek", "segment", "select", "sell", "seminar", "senior", "sense", "sentence", "series", "service", "session", "settle", "setup", "seven", "shadow", "shaft", "shallow", "share", "shed", "shell", "sheriff", "shield", "shift", "shine", "ship", "shiver", "shock", "shoe", "shoot", "shop", "short", "shoulder", "shove", "shrimp", "shrug", "shuffle", "shy", "sibling", "sick", "side", "siege", "sight", "sign", "silent", "silk", "silly", "silver", "similar", "simple", "since", "sing", "siren", "sister", "situate", "six", "size", "skate", "sketch", "ski", "skill", "skin", "skirt", "skull", "slab", "slam", "sleep", "slender", "slice", "slide", "slight", "slim", "slogan", "slot", "slow", "slush", "small", "smart", "smile", "smoke", "smooth", "snack", "snake", "snap", "sniff", "snow", "soap", "soccer", "social", "sock", "soda", "soft", "solar", "soldier", "solid", "solution", "solve", "someone", "song", "soon", "sorry", "sort", "soul", "sound", "soup", "source", "south", "space", "spare", "spatial", "spawn", "speak", "special", "speed", "spell", "spend", "sphere", "spice", "spider", "spike", "spin", "spirit", "split", "spoil", "sponsor", "spoon", "sport", "spot", "spray", "spread", "spring", "spy", "square", "squeeze", "squirrel", "stable", "stadium", "staff", "stage", "stairs", "stamp", "stand", "start", "state", "stay", "steak", "steel", "stem", "step", "stereo", "stick", "still", "sting", "stock", "stomach", "stone", "stool", "story", "stove", "strategy", "street", "strike", "strong", "struggle", "student", "stuff", "stumble", "style", "subject", "submit", "subway", "success", "such", "sudden", "suffer", "sugar", "suggest", "suit", "summer", "sun", "sunny", "sunset", "super", "supply", "supreme", "sure", "surface", "surge", "surprise", "surround", "survey", "suspect", "sustain", "swallow", "swamp", "swap", "swarm", "swear", "sweet", "swift", "swim", "swing", "switch", "sword", "symbol", "symptom", "syrup", "system", "table", "tackle", "tag", "tail", "talent", "talk", "tank", "tape", "target", "task", "taste", "tattoo", "taxi", "teach", "team", "tell", "ten", "tenant", "tennis", "tent", "term", "test", "text", "thank", "that", "theme", "then", "theory", "there", "they", "thing", "this", "thought", "three", "thrive", "throw", "thumb", "thunder", "ticket", "tide", "tiger", "tilt", "timber", "time", "tiny", "tip", "tired", "tissue", "title", "toast", "tobacco", "today", "toddler", "toe", "together", "toilet", "token", "tomato", "tomorrow", "tone", "tongue", "tonight", "tool", "tooth", "top", "topic", "topple", "torch", "tornado", "tortoise", "toss", "total", "tourist", "toward", "tower", "town", "toy", "track", "trade", "traffic", "tragic", "train", "transfer", "trap", "trash", "travel", "tray", "treat", "tree", "trend", "trial", "tribe", "trick", "trigger", "trim", "trip", "trophy", "trouble", "truck", "true", "truly", "trumpet", "trust", "truth", "try", "tube", "tuition", "tumble", "tuna", "tunnel", "turkey", "turn", "turtle", "twelve", "twenty", "twice", "twin", "twist", "two", "type", "typical", "ugly", "umbrella", "unable", "unaware", "uncle", "uncover", "under", "undo", "unfair", "unfold", "unhappy", "uniform", "unique", "unit", "universe", "unknown", "unlock", "until", "unusual", "unveil", "update", "upgrade", "uphold", "upon", "upper", "upset", "urban", "urge", "usage", "use", "used", "useful", "useless", "usual", "utility", "vacant", "vacuum", "vague", "valid", "valley", "valve", "van", "vanish", "vapor", "various", "vast", "vault", "vehicle", "velvet", "vendor", "venture", "venue", "verb", "verify", "version", "very", "vessel", "veteran", "viable", "vibrant", "vicious", "victory", "video", "view", "village", "vintage", "violin", "virtual", "virus", "visa", "visit", "visual", "vital", "vivid", "vocal", "voice", "void", "volcano", "volume", "vote", "voyage", "wage", "wagon", "wait", "walk", "wall", "walnut", "want", "warfare", "warm", "warrior", "wash", "wasp", "waste", "water", "wave", "way", "wealth", "weapon", "wear", "weasel", "weather", "web", "wedding", "weekend", "weird", "welcome", "west", "wet", "whale", "what", "wheat", "wheel", "when", "where", "whip", "whisper", "wide", "width", "wife", "wild", "will", "win", "window", "wine", "wing", "wink", "winner", "winter", "wire", "wisdom", "wise", "wish", "witness", "wolf", "woman", "wonder", "wood", "wool", "word", "work", "world", "worry", "worth", "wrap", "wreck", "wrestle", "wrist", "write", "wrong", "yard", "year", "yellow", "you", "young", "youth", "zebra", "zero", "zone", "zoo"];
+</script>
+<script>
+const FIXED_CELLS = {
+  1: [[0,0,1],[0,1,1],[0,2,1],[0,3,1],[0,4,1],[0,5,1],[0,6,1],[0,7,0],[0,13,0],[0,14,1],[0,15,1],[0,16,1],[0,17,1],[0,18,1],[0,19,1],[0,20,1],[1,0,1],[1,1,0],[1,2,0],[1,3,0],[1,4,0],[1,5,0],[1,6,1],[1,7,0],[1,13,0],[1,14,1],[1,15,0],[1,16,0],[1,17,0],[1,18,0],[1,19,0],[1,20,1],[2,0,1],[2,1,0],[2,2,1],[2,3,1],[2,4,1],[2,5,0],[2,6,1],[2,7,0],[2,13,0],[2,14,1],[2,15,0],[2,16,1],[2,17,1],[2,18,1],[2,19,0],[2,20,1],[3,0,1],[3,1,0],[3,2,1],[3,3,1],[3,4,1],[3,5,0],[3,6,1],[3,7,0],[3,13,0],[3,14,1],[3,15,0],[3,16,1],[3,17,1],[3,18,1],[3,19,0],[3,20,1],[4,0,1],[4,1,0],[4,2,1],[4,3,1],[4,4,1],[4,5,0],[4,6,1],[4,7,0],[4,13,0],[4,14,1],[4,15,0],[4,16,1],[4,17,1],[4,18,1],[4,19,0],[4,20,1],[5,0,1],[5,1,0],[5,2,0],[5,3,0],[5,4,0],[5,5,0],[5,6,1],[5,7,0],[5,13,0],[5,14,1],[5,15,0],[5,16,0],[5,17,0],[5,18,0],[5,19,0],[5,20,1],[6,0,1],[6,1,1],[6,2,1],[6,3,1],[6,4,1],[6,5,1],[6,6,1],[6,7,0],[6,8,1],[6,9,0],[6,10,1],[6,11,0],[6,12,1],[6,13,0],[6,14,1],[6,15,1],[6,16,1],[6,17,1],[6,18,1],[6,19,1],[6,20,1],[7,0,0],[7,1,0],[7,2,0],[7,3,0],[7,4,0],[7,5,0],[7,6,0],[7,7,0],[7,13,0],[7,14,0],[7,15,0],[7,16,0],[7,17,0],[7,18,0],[7,19,0],[7,20,0],[8,6,1],[9,6,0],[10,6,1],[11,6,0],[12,6,1],[13,0,0],[13,1,0],[13,2,0],[13,3,0],[13,4,0],[13,5,0],[13,6,0],[13,7,0],[13,8,1],[14,0,1],[14,1,1],[14,2,1],[14,3,1],[14,4,1],[14,5,1],[14,6,1],[14,7,0],[15,0,1],[15,1,0],[15,2,0],[15,3,0],[15,4,0],[15,5,0],[15,6,1],[15,7,0],[16,0,1],[16,1,0],[16,2,1],[16,3,1],[16,4,1],[16,5,0],[16,6,1],[16,7,0],[17,0,1],[17,1,0],[17,2,1],[17,3,1],[17,4,1],[17,5,0],[17,6,1],[17,7,0],[18,0,1],[18,1,0],[18,2,1],[18,3,1],[18,4,1],[18,5,0],[18,6,1],[18,7,0],[19,0,1],[19,1,0],[19,2,0],[19,3,0],[19,4,0],[19,5,0],[19,6,1],[19,7,0],[20,0,1],[20,1,1],[20,2,1],[20,3,1],[20,4,1],[20,5,1],[20,6,1],[20,7,0]],
+  2: [[0,0,1],[0,1,1],[0,2,1],[0,3,1],[0,4,1],[0,5,1],[0,6,1],[0,7,0],[0,17,0],[0,18,1],[0,19,1],[0,20,1],[0,21,1],[0,22,1],[0,23,1],[0,24,1],[1,0,1],[1,1,0],[1,2,0],[1,3,0],[1,4,0],[1,5,0],[1,6,1],[1,7,0],[1,17,0],[1,18,1],[1,19,0],[1,20,0],[1,21,0],[1,22,0],[1,23,0],[1,24,1],[2,0,1],[2,1,0],[2,2,1],[2,3,1],[2,4,1],[2,5,0],[2,6,1],[2,7,0],[2,17,0],[2,18,1],[2,19,0],[2,20,1],[2,21,1],[2,22,1],[2,23,0],[2,24,1],[3,0,1],[3,1,0],[3,2,1],[3,3,1],[3,4,1],[3,5,0],[3,6,1],[3,7,0],[3,17,0],[3,18,1],[3,19,0],[3,20,1],[3,21,1],[3,22,1],[3,23,0],[3,24,1],[4,0,1],[4,1,0],[4,2,1],[4,3,1],[4,4,1],[4,5,0],[4,6,1],[4,7,0],[4,17,0],[4,18,1],[4,19,0],[4,20,1],[4,21,1],[4,22,1],[4,23,0],[4,24,1],[5,0,1],[5,1,0],[5,2,0],[5,3,0],[5,4,0],[5,5,0],[5,6,1],[5,7,0],[5,17,0],[5,18,1],[5,19,0],[5,20,0],[5,21,0],[5,22,0],[5,23,0],[5,24,1],[6,0,1],[6,1,1],[6,2,1],[6,3,1],[6,4,1],[6,5,1],[6,6,1],[6,7,0],[6,8,1],[6,9,0],[6,10,1],[6,11,0],[6,12,1],[6,13,0],[6,14,1],[6,15,0],[6,16,1],[6,17,0],[6,18,1],[6,19,1],[6,20,1],[6,21,1],[6,22,1],[6,23,1],[6,24,1],[7,0,0],[7,1,0],[7,2,0],[7,3,0],[7,4,0],[7,5,0],[7,6,0],[7,7,0],[7,17,0],[7,18,0],[7,19,0],[7,20,0],[7,21,0],[7,22,0],[7,23,0],[7,24,0],[8,6,1],[9,6,0],[10,6,1],[11,6,0],[12,6,1],[13,6,0],[14,6,1],[15,6,0],[16,6,1],[16,16,1],[16,17,1],[16,18,1],[16,19,1],[16,20,1],[17,0,0],[17,1,0],[17,2,0],[17,3,0],[17,4,0],[17,5,0],[17,6,0],[17,7,0],[17,8,1],[17,16,1],[17,17,0],[17,18,0],[17,19,0],[17,20,1],[18,0,1],[18,1,1],[18,2,1],[18,3,1],[18,4,1],[18,5,1],[18,6,1],[18,7,0],[18,16,1],[18,17,0],[18,18,1],[18,19,0],[18,20,1],[19,0,1],[19,1,0],[19,2,0],[19,3,0],[19,4,0],[19,5,0],[19,6,1],[19,7,0],[19,16,1],[19,17,0],[19,18,0],[19,19,0],[19,20,1],[20,0,1],[20,1,0],[20,2,1],[20,3,1],[20,4,1],[20,5,0],[20,6,1],[20,7,0],[20,16,1],[20,17,1],[20,18,1],[20,19,1],[20,20,1],[21,0,1],[21,1,0],[21,2,1],[21,3,1],[21,4,1],[21,5,0],[21,6,1],[21,7,0],[22,0,1],[22,1,0],[22,2,1],[22,3,1],[22,4,1],[22,5,0],[22,6,1],[22,7,0],[23,0,1],[23,1,0],[23,2,0],[23,3,0],[23,4,0],[23,5,0],[23,6,1],[23,7,0],[24,0,1],[24,1,1],[24,2,1],[24,3,1],[24,4,1],[24,5,1],[24,6,1],[24,7,0]],
+};
+
+(function() {
+  const state = { version: 1, size: 21, matrix: null, fixedSet: null };
+
+  function buildFixedSet(version) {
+    const map = new Map();
+    for (const [r, c, val] of FIXED_CELLS[version]) map.set(r + ',' + c, val);
+    return map;
+  }
+
+  function initVersion(version) {
+    state.version = version;
+    state.size = QrDecode.SPECS[version].size;
+    state.fixedSet = buildFixedSet(version);
+    state.matrix = [];
+    for (let r = 0; r < state.size; r++) {
+      const row = [];
+      for (let c = 0; c < state.size; c++) {
+        const fixedVal = state.fixedSet.get(r + ',' + c);
+        row.push(fixedVal !== undefined ? fixedVal : 0);
+      }
+      state.matrix.push(row);
+    }
+    document.getElementById('btn-v1').classList.toggle('active', version === 1);
+    document.getElementById('btn-v2').classList.toggle('active', version === 2);
+    renderGrid();
+    hideResult();
+  }
+
+  function renderGrid() {
+    const size = state.size;
+    const grid = document.getElementById('qr-grid');
+    grid.innerHTML = '';
+    grid.style.gridTemplateColumns = `20px repeat(${size}, var(--cell))`;
+    grid.style.setProperty('--cell', size > 21 ? '17px' : '19px');
+
+    // Header row: blank corner + column labels (every 5, plus 0).
+    const corner = document.createElement('div');
+    corner.className = 'qr-cell label';
+    grid.appendChild(corner);
+    for (let c = 0; c < size; c++) {
+      const cell = document.createElement('div');
+      cell.className = 'qr-cell label';
+      cell.textContent = (c % 5 === 0) ? String(c) : '';
+      grid.appendChild(cell);
+    }
+
+    for (let r = 0; r < size; r++) {
+      const rowLabel = document.createElement('div');
+      rowLabel.className = 'qr-cell label';
+      rowLabel.textContent = (r % 5 === 0) ? String(r) : '';
+      grid.appendChild(rowLabel);
+
+      for (let c = 0; c < size; c++) {
+        const cell = document.createElement('div');
+        const isFixed = state.fixedSet.has(r + ',' + c);
+        cell.dataset.r = r;
+        cell.dataset.c = c;
+        if (isFixed) {
+          cell.className = 'qr-cell fixed ' + (state.matrix[r][c] ? 'dark' : 'light');
+        } else {
+          cell.className = 'qr-cell interactive ' + (state.matrix[r][c] ? 'dark' : 'light');
+          cell.addEventListener('click', onCellClick);
+        }
+        grid.appendChild(cell);
+      }
+    }
+  }
+
+  function onCellClick(e) {
+    const r = Number(e.currentTarget.dataset.r);
+    const c = Number(e.currentTarget.dataset.c);
+    state.matrix[r][c] = state.matrix[r][c] ? 0 : 1;
+    e.currentTarget.classList.toggle('dark', !!state.matrix[r][c]);
+    e.currentTarget.classList.toggle('light', !state.matrix[r][c]);
+  }
+
+  function clearInteractive() {
+    for (let r = 0; r < state.size; r++) {
+      for (let c = 0; c < state.size; c++) {
+        if (!state.fixedSet.has(r + ',' + c)) state.matrix[r][c] = 0;
+      }
+    }
+    renderGrid();
+    hideResult();
+  }
+
+  function hideResult() {
+    const box = document.getElementById('result-box');
+    box.classList.remove('show');
+    document.getElementById('result-content').innerHTML = '';
+  }
+
+  function showError(message) {
+    const box = document.getElementById('result-box');
+    box.classList.add('show');
+    document.getElementById('result-content').innerHTML =
+      '<div class="result-error">' + escapeHtml(message) + '</div>';
+  }
+
+  function escapeHtml(s) {
+    const d = document.createElement('div');
+    d.textContent = s;
+    return d.innerHTML;
+  }
+
+  async function wordsFromEntropy(entropyBytes) {
+    if (!(window.crypto && window.crypto.subtle)) {
+      throw new Error('crypto.subtle is unavailable in this browser context — cannot compute the checksum. Try a normal desktop browser.');
+    }
+    const digest = await crypto.subtle.digest('SHA-256', entropyBytes);
+    const digestBytes = new Uint8Array(digest);
+    const entBits = Array.from(entropyBytes).map(b => b.toString(2).padStart(8, '0')).join('');
+    const csLen = entropyBytes.length * 8 / 32;
+    const csBits = Array.from(digestBytes).map(b => b.toString(2).padStart(8, '0')).join('').slice(0, csLen);
+    const allBits = entBits + csBits;
+    const words = [];
+    for (let i = 0; i < allBits.length; i += 11) {
+      words.push(WORDS[parseInt(allBits.slice(i, i + 11), 2)]);
+    }
+    return words;
+  }
+
+  function bytesToHex(bytes) {
+    return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function runDecode() {
+    let decoded;
+    try {
+      decoded = QrDecode.decodeMatrix(state.matrix, state.version);
+    } catch (e) {
+      showError(e.message);
+      return;
+    }
+
+    let words;
+    try {
+      words = await wordsFromEntropy(decoded.entropy);
+    } catch (e) {
+      showError(e.message);
+      return;
+    }
+
+    const box = document.getElementById('result-box');
+    box.classList.add('show');
+    let html = '';
+    if (decoded.errorsCorrected > 0) {
+      html += '<div class="result-notice">Auto-corrected ' + decoded.errorsCorrected +
+        ' misclicked module' + (decoded.errorsCorrected === 1 ? '' : 's') +
+        ' using the QR\'s built-in error correction. Double-check the words below against the device that generated this seed if you can, just in case.</div>';
+    }
+    html += '<div class="result-meta">Entropy: <code>' + bytesToHex(decoded.entropy) + '</code><br>' +
+      'Mask pattern: <code>' + decoded.mask + '</code> &middot; Error correction: <code>' + decoded.ecLevel + '</code></div>';
+    html += '<div class="words-grid">';
+    words.forEach((w, i) => {
+      html += '<div class="word-item"><span class="word-index">' + (i + 1) + '.</span><span class="word-text">' + escapeHtml(w) + '</span></div>';
+    });
+    html += '</div>';
+    document.getElementById('result-content').innerHTML = html;
+  }
+
+  document.getElementById('btn-v1').addEventListener('click', () => initVersion(1));
+  document.getElementById('btn-v2').addEventListener('click', () => initVersion(2));
+  document.getElementById('btn-decode').addEventListener('click', runDecode);
+  document.getElementById('btn-clear').addEventListener('click', clearInteractive);
+
+  if (!(window.crypto && window.crypto.subtle)) {
+    const warn = document.createElement('div');
+    warn.className = 'panel';
+    warn.innerHTML = '<p class="subtle-warn">This browser doesn\'t expose crypto.subtle in this context, so the checksum step won\'t work here. Try opening this file directly in a normal desktop browser.</p>';
+    document.body.querySelector('.wrap').insertBefore(warn, document.querySelector('.panel'));
+  }
+
+  initVersion(1);
+})();
+</script>
+</body>
+</html>
